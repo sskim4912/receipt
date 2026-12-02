@@ -697,10 +697,16 @@ function App() {
             (await uploadReceiptAttachment(photo.file, {
               receiptId: requestId.current,
             }));
+          attachmentKey.current = attachment.key;
+          const uploaded = attachment;
+          setPhoto((current) =>
+            current ? { ...current, attachment: uploaded, uploadState: 'saved' } : current,
+          );
         }
         // A replacement can reuse a previously finalized filename.
         if (attachmentCleanup.current) await attachmentCleanup.current;
-        attachment = await finalizeReceiptAttachment(attachment.key, {
+        const uploadedKey = attachment.key;
+        attachment = await finalizeReceiptAttachment(uploadedKey, {
           receiptId: requestId.current,
           merchantName: core.merchantName,
           amount: core.amount,
@@ -710,6 +716,7 @@ function App() {
         setPhoto((current) =>
           current ? { ...current, attachment, uploadState: 'saved' } : current,
         );
+        if (uploadedKey !== attachment.key) deleteReceiptAttachment(uploadedKey).catch(() => {});
       }
       const receipt = await repo.create(
         requestId.current,

@@ -189,7 +189,7 @@ async function gcsRequest(env, key, { method = 'GET', bytes, contentType } = {})
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     const message = safeText(payload.error?.message, 300);
-    if (response.status === 404) return null;
+    if (response.status === 404 && !upload) return null;
     throw new Error(
       message || `Google Cloud Storage 요청에 실패했습니다 (HTTP ${response.status}).`,
     );
@@ -284,7 +284,6 @@ async function handleReceiptAttachment(request, env) {
       .map((byte) => byte.toString(16).padStart(2, '0'))
       .join('');
     await storeAttachment(env, key, object.bytes, mimeType);
-    if (key !== oldKey) await removeAttachment(env, oldKey);
     return json({ key, fileName, sha256 });
   }
 
@@ -470,7 +469,13 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/api/receipt-ocr') return processReceipt(request, env);
-    if (url.pathname === '/api/receipt-attachments') return handleReceiptAttachment(request, env);
+    if (url.pathname === '/api/receipt-attachments') {
+      try {
+        return await handleReceiptAttachment(request, env);
+      } catch {
+        return json({ error: '사진 저장소에 연결하지 못했습니다. 잠시 후 다시 시도해주세요.' }, 502);
+      }
+    }
     return env.ASSETS.fetch(request);
   },
 };

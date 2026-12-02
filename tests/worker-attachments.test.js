@@ -17,11 +17,13 @@ test('첨부 사진을 가맹점 파일명으로 확정한 뒤 조회·다운로
     }),
   };
   const objects = new Map();
+  let rejectUpload = false;
   t.mock.method(globalThis, 'fetch', async (input, options) => {
     const url = new URL(input);
     if (url.hostname === 'oauth2.googleapis.com') return Response.json({ access_token: 'test' });
     assert.equal(url.hostname, 'storage.googleapis.com');
     if (options.method === 'POST') {
+      if (rejectUpload) return Response.json({}, { status: 404 });
       objects.set(url.searchParams.get('name'), [options.body, options.headers['Content-Type']]);
       return Response.json({});
     }
@@ -44,21 +46,36 @@ test('첨부 사진을 가맹점 파일명으로 확정한 뒤 조회·다운로
     const upload = await worker.fetch(new Request(url, { method: 'POST', body: form }), env);
     assert.equal(upload.status, 200);
     const { key } = await upload.json();
-    const finalize = await worker.fetch(
-      new Request(url, {
-        method: 'PUT',
-        body: JSON.stringify({
-          receiptId,
-          key,
-          merchantName: "㈜테스트 & O'카페",
-          amount: '1000',
-          receiptDate: '2026-12-02',
+    const finalize = () =>
+      worker.fetch(
+        new Request(url, {
+          method: 'PUT',
+          body: JSON.stringify({
+            receiptId,
+            key,
+            merchantName: "㈜테스트 & O'카페",
+            amount: '1000',
+            receiptDate: '2026-12-02',
+          }),
         }),
-      }),
-      env,
+        env,
+      );
+    const firstFinalize = await finalize();
+    assert.equal(firstFinalize.status, 200);
+    // Simulate a lost finalize response by retrying with the original upload key.
+    const retry = await finalize();
+    assert.equal(retry.status, 200);
+    const saved = await retry.json();
+    assert.deepEqual(saved, await firstFinalize.json());
+    assert.equal(
+      (
+        await worker.fetch(
+          new Request(url, { method: 'DELETE', body: JSON.stringify({ key }) }),
+          env,
+        )
+      ).status,
+      200,
     );
-    assert.equal(finalize.status, 200);
-    const saved = await finalize.json();
     assert.match(saved.fileName, /^\(주\)테스트-&-O'카페_/);
 
     const photo = await worker.fetch(
@@ -77,6 +94,14 @@ test('첨부 사진을 가맹점 파일명으로 확정한 뒤 조회·다운로
     assert.equal(remove.status, 200);
     assert.equal(objects.size, 0);
   }
+
+  rejectUpload = true;
+  const form = new FormData();
+  form.set('receiptId', receiptId);
+  form.set('file', new File([bytes], 'photo.jpg', { type: 'image/jpeg' }));
+  const failed = await worker.fetch(new Request(url, { method: 'POST', body: form }), env);
+  assert.equal(failed.status, 502);
+  assert.equal((await failed.json()).key, undefined);
 
   const invalid = await worker.fetch(
     new Request(`${url}?key=${encodeURIComponent(`receipts/${receiptId}/../photo.jpg`)}`),
