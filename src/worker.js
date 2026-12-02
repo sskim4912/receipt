@@ -152,7 +152,8 @@ function attachmentFileName(merchantName, amount, receiptDate, mimeType) {
 }
 
 function validAttachmentKey(key) {
-  return /^receipts\/[0-9a-f-]{36}\/[\p{L}\p{N}._ -]{1,140}\.(jpg|png|webp|tiff)$/iu.test(
+  // Match the filename characters allowed by attachmentFileName, including existing objects.
+  return /^receipts\/[0-9a-f-]{36}\/[^\\/:*?"<>|\u0000-\u001f]{1,140}\.(jpg|png|webp|tiff)$/iu.test(
     key,
   );
 }
@@ -294,10 +295,13 @@ async function handleReceiptAttachment(request, env) {
     const object = await readAttachment(env, key);
     if (!object) return json({ error: '첨부 사진을 찾을 수 없습니다.' }, 404);
     const fileName = key.split('/').at(-1);
+    const encodedName = encodeURIComponent(fileName).replace(/[!'()*]/g, (character) =>
+      `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
     return new Response(object.bytes, {
       headers: {
         'Content-Type': object.contentType,
-        'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+        'Content-Disposition': `inline; filename*=UTF-8''${encodedName}`,
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
       },
